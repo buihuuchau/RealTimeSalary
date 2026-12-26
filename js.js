@@ -21,7 +21,7 @@ document.addEventListener("DOMContentLoaded", () => {
         { price: 500000, name: "chuyến du lịch ngắn ngày 🏖️" },
         { price: 600000, name: "gói claude pro" },
         { price: 800000, name: "một bình xăng đầy ắp 🚗" },
-        { price: 1000000, name: "gói bảng dưỡng cơ bản 🚗" },
+        { price: 1000000, name: "gói bảo dưỡng cơ bản 🚗" },
         { price: 5400000, name: "tiền thuê nhà 1 tháng 🏠" },
     ];
 
