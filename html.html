@@ -7,54 +7,77 @@
         <link rel="stylesheet" href="./css.css" />
     </head>
     <body>
-        <!-- Vùng nhập thông tin (góc trên bên trái) -->
-        <div class="salary-input-container">
-            <!-- Nhập lương -->
-            <label for="salaryInput">Lương (VNĐ):</label>
-            <input
-                type="number"
-                id="salaryInput"
-                placeholder="Nhập lương"
-                value="12713000"
-            />
+        <!-- Nút mở/đóng bảng cài đặt -->
+        <button id="settingsToggle" type="button" aria-label="Cài đặt" aria-expanded="false" aria-controls="settings">⚙️</button>
 
-            <br />
+        <!-- Nút ghim cửa sổ nhỏ, chỉ hiện khi trình duyệt hỗ trợ -->
+        <button id="pinToggle" type="button" aria-label="Ghim cửa sổ nhỏ" title="Ghim cửa sổ nhỏ" hidden>📌</button>
 
-            <!-- Nhập số ngày làm việc -->
-            <label for="numberOfDaysInput">Số ngày làm việc trong tuần:</label>
-            <input
-                type="number"
-                id="numberOfDaysInput"
-                placeholder="Nhập số ngày làm việc"
-                value="5"
-                min="1"
-                max="7"
-            />
+        <!-- Bảng cài đặt: mọi input có id đều được tự lưu vào localStorage -->
+        <div id="settings" class="settings" hidden>
+            <label for="salaryInput">Lương tháng (VNĐ)</label>
+            <input type="number" id="salaryInput" placeholder="Ví dụ: 10000000" min="0" />
 
-            <br />
+            <label for="displayMode">Cách hiển thị tiền</label>
+            <select id="displayMode">
+                <option value="real">Số thật</option>
+                <option value="blur">Làm mờ, chừa 6 số cuối</option>
+                <option value="usd">Đổi sang đô ($)</option>
+                <option value="percent">Giảm theo tỉ lệ</option>
+            </select>
 
-            <!-- Giờ làm buổi sáng -->
-            <label for="morningStart">Giờ bắt đầu sáng:</label>
-            <input type="time" id="morningStart" value="08:30" />
+            <div id="percentRow" hidden>
+                <label for="displayPercent">Tỉ lệ hiển thị (%)</label>
+                <input type="number" id="displayPercent" value="30" min="1" />
+            </div>
 
-            <label for="morningEnd">Giờ kết thúc sáng:</label>
-            <input type="time" id="morningEnd" value="12:00" />
+            <div id="usdRow" class="note" hidden>
+                <span id="usdStatus"></span>
+                <a href="https://www.exchangerate-api.com" target="_blank" rel="noopener">Rates By Exchange Rate API</a>
+            </div>
 
-            <br />
+            <label for="numberOfDaysInput">Số ngày làm mỗi tuần (từ thứ 2)</label>
+            <input type="number" id="numberOfDaysInput" value="5" min="1" max="7" />
 
-            <!-- Giờ làm buổi chiều -->
-            <label for="afternoonStart">Giờ bắt đầu chiều:</label>
-            <input type="time" id="afternoonStart" value="13:00" />
+            <label for="morningStart">Buổi sáng</label>
+            <div class="time-range">
+                <input type="time" id="morningStart" value="08:30" />
+                <input type="time" id="morningEnd" value="12:00" aria-label="Giờ kết thúc sáng" />
+            </div>
 
-            <label for="afternoonEnd">Giờ kết thúc chiều:</label>
-            <input type="time" id="afternoonEnd" value="17:30" />
+            <label for="afternoonStart">Buổi chiều</label>
+            <div class="time-range">
+                <input type="time" id="afternoonStart" value="13:00" />
+                <input type="time" id="afternoonEnd" value="17:30" aria-label="Giờ kết thúc chiều" />
+            </div>
+
+            <hr />
+
+            <label for="goalName">Món muốn mua</label>
+            <input type="text" id="goalName" placeholder="Ví dụ: Tai nghe" maxlength="60" />
+
+            <label for="goalPrice">Giá (VNĐ)</label>
+            <input type="number" id="goalPrice" placeholder="Ví dụ: 3000000" min="0" />
+
+            <label for="goalStart">Bắt đầu cày từ ngày</label>
+            <input type="date" id="goalStart" />
         </div>
 
-        <!-- Hiển thị tiền đang kiếm -->
-        <div id="result">0 VNĐ</div>
+        <main>
+            <!-- Tiền kiếm được từ đầu tháng -->
+            <div id="result">0 VNĐ</div>
+            <div id="today"></div>
 
-        <!-- Tiền rơi -->
-        <div class="money-container"></div>
+            <!-- Mục tiêu mua đồ -->
+            <section id="goal" hidden>
+                <div id="goalTitle"></div>
+                <progress id="goalProgress" max="100" value="0" aria-labelledby="goalTitle"></progress>
+                <div id="goalStatus"></div>
+            </section>
+
+            <!-- Mốc trong ngày -->
+            <div id="milestone"></div>
+        </main>
 
         <script src="./js.js"></script>
     </body>

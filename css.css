@@ -1,82 +1,164 @@
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
 body {
   margin: 0;
-  padding: 0;
-  overflow: hidden;
-  background: linear-gradient(to bottom, #a8edea, #fed6e3);
-  height: 100vh;
+  min-height: 100vh;
+  background: linear-gradient(to bottom, #a8edea, #fed6e3) fixed;
+  color: #234;
   font-family: Arial, sans-serif;
-  position: relative;
 }
 
-/* Vùng nhập lương */
-.salary-input-container {
+/* Cài đặt */
+#settingsToggle,
+#pinToggle {
   position: fixed;
-  top: 20px;
-  left: 20px;
-  background: rgba(255, 255, 255, 0.9);
-  padding: 10px 15px;
+  top: 16px;
+  left: 16px;
+  z-index: 11;
+  width: 44px;
+  height: 44px;
+  font-size: 22px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.7);
+  cursor: pointer;
+}
+
+#pinToggle {
+  left: 68px;
+}
+
+.settings {
+  position: fixed;
+  top: 68px;
+  left: 16px;
+  z-index: 10;
+  width: min(300px, calc(100vw - 32px));
+  max-height: calc(100vh - 84px);
+  overflow-y: auto;
+  padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.96);
   border-radius: 10px;
   box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15);
-  opacity: 0; /* Ẩn mặc định */
-  transition: opacity 0.3s, pointer-events 0.3s;
 }
 
-.salary-input-container:hover {
-  opacity: 1;
+.settings label {
+  display: block;
+  margin: 8px 0 4px;
+  font-size: 14px;
 }
 
-/* Input */
-.salary-input-container input {
-  padding: 6px 10px;
-  font-size: 16px;
-  border-radius: 6px;
-  border: 1px solid #ccc;
-  outline: none;
-  opacity: 0; /* Mờ mặc định */
-  transition: opacity 0.3s, pointer-events 0.3s;
-}
-
-.salary-input-container:hover input {
-  opacity: 1;
-}
-
-/* Tiền đang kiếm - giữa ngang, cách top 75% */
-#result {
-  position: fixed;
-  top: 75%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  font-size: 48px;
-  font-weight: bold;
-  color: #008000;
-  opacity: 0.5;
-  z-index: 5;
-}
-
-/* Tiền rơi */
-.money-container {
-  position: absolute;
-  top: 0;
-  left: 0;
+.settings input,
+.settings select {
   width: 100%;
-  height: 100%;
-  pointer-events: none;
+  min-width: 0;
+  padding: 6px 10px;
+  font: inherit;
+  border: 1px solid #aaa;
+  border-radius: 6px;
 }
 
-.money {
-  position: absolute;
-  width: 200px;
-  height: auto;
-  animation: fall linear infinite;
+.note {
+  margin-top: 6px;
+  font-size: 12px;
 }
 
-@keyframes fall {
-  0% {
-    transform: translateY(-100px) rotate(0deg);
-    opacity: 1;
-  }
-  100% {
-    transform: translateY(100vh) rotate(360deg);
-    opacity: 0.5;
-  }
+.settings hr {
+  margin: 14px 0 6px;
+  border: none;
+  border-top: 1px solid #ddd;
+}
+
+.time-range {
+  display: flex;
+  gap: 8px;
+}
+
+/* Nội dung chính */
+main {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 100vh;
+  padding: 76px 16px 24px;
+  text-align: center;
+}
+
+#result {
+  font-size: clamp(32px, 9vw, 72px);
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  color: #006b00;
+}
+
+.blurred {
+  filter: blur(0.22em);
+  user-select: none;
+}
+
+#today {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+#goal {
+  width: min(480px, 100%);
+  padding: 16px;
+  background: rgba(255, 255, 255, 0.6);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+#goalTitle {
+  font-weight: bold;
+}
+
+#goalProgress {
+  width: 100%;
+  height: 18px;
+  margin: 12px 0 8px;
+  accent-color: #008000;
+}
+
+#milestone {
+  line-height: 1.6;
+  white-space: pre-line;
+}
+
+/* Cửa sổ ghim */
+.widget main {
+  gap: 6px;
+  padding: 8px 12px;
+}
+
+.widget #result {
+  font-size: clamp(20px, 11vw, 72px);
+  white-space: nowrap;
+}
+
+.widget #today {
+  font-size: 14px;
+}
+
+.widget #goal {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.widget #goalProgress {
+  height: 10px;
+  margin: 4px 0;
+}
+
+.widget #milestone {
+  font-size: 12px;
+  line-height: 1.4;
 }

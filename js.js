@@ -1,157 +1,370 @@
 document.addEventListener("DOMContentLoaded", () => {
-    const container = document.querySelector(".money-container");
-    const resultDisplay = document.getElementById("result");
-    const salaryInput = document.getElementById("salaryInput");
-    const numberOfDaysInput = document.getElementById("numberOfDaysInput");
+    const STORAGE_KEY = "realTimeSalary";
+    const RATE_KEY = "realTimeSalary.usdRate";
+    const RATE_URL = "https://open.er-api.com/v6/latest/USD";
+    const RATE_MAX_AGE = 60 * 60 * 1000; // Lấy lại tỉ giá sau 1 tiếng
+    const RATE_RETRY = 60 * 1000; // Lỗi mạng thì 1 phút sau thử lại
+    const $ = (id) => document.getElementById(id);
+    const inputs = document.querySelectorAll("#settings input, #settings select");
 
-    const morningStartInput = document.getElementById("morningStart");
-    const morningEndInput = document.getElementById("morningEnd");
-    const afternoonStartInput = document.getElementById("afternoonStart");
-    const afternoonEndInput = document.getElementById("afternoonEnd");
+    // Mốc tính theo tiền kiếm được trong ngày, giá tăng dần
+    const MILESTONES = [
+        { price: 5000, name: "ly trà đá 🧊" },
+        { price: 25000, name: "ổ bánh mì thịt 🥖" },
+        { price: 30000, name: "ly trà sữa 🧋" },
+        { price: 45000, name: "tô hủ tiếu 🍜" },
+        { price: 88000, name: "gói 5g sim" },
+        { price: 100000, name: "tiền nước sinh hoạt " },
+        { price: 200000, name: "tiền điện sinh hoạt" },
+        { price: 300000, name: "chầu lẩu 🍲" },
+        { price: 400000, name: "thùng bia 🍻" },
+        { price: 500000, name: "chuyến du lịch ngắn ngày 🏖️" },
+        { price: 600000, name: "gói claude pro" },
+        { price: 800000, name: "một bình xăng đầy ắp 🚗" },
+        { price: 1000000, name: "gói bảng dưỡng cơ bản 🚗" },
+        { price: 5400000, name: "tiền thuê nhà 1 tháng 🏠" },
+    ];
 
-    // Tạo hiệu ứng tiền rơi
-    function createMoney() {
-        const money = document.createElement("img");
-        money.src =
-            "https://2sao.vietnamnetjsc.vn//2016/04/05/16/14/4-dieu-thu-vi-ve-menh-gia-tien-100-dong-xua-va-nay_5.jpg";
-        money.classList.add("money");
+    // Tỉ giá đang dùng: { vnd: số VNĐ của 1 USD, fetchedAt: thời điểm lấy }
+    let usdRate = null;
+    let lastRateAttempt = -Infinity;
 
-        money.style.left = Math.random() * window.innerWidth + "px";
-        money.style.animationDuration = Math.random() * 3 + 2 + "s";
-        money.style.opacity = Math.random();
+    // Cửa sổ ghim đang mở, null nếu không có
+    let widget = null;
 
-        container.appendChild(money);
-        setTimeout(() => money.remove(), 5000);
+    // ---------- Lưu cài đặt ----------
+
+    function toDateValue(date) {
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
     }
-    setInterval(createMoney, 200);
 
-    // Chuyển đổi giờ từ input time sang giây
-    function timeToSeconds(timeStr) {
-        const [hours, minutes] = timeStr.split(":").map(Number);
-        return hours * 3600 + minutes * 60;
-    }
-
-    // Tạo danh sách các ngày làm việc trong tuần từ thứ 2 (1) trở đi
-    function getWorkingDays(numDays) {
-        const days = [];
-        for (let i = 0; i < numDays; i++) {
-            days.push((i + 1) % 7); // 1 là thứ 2 -> 6 là thứ 7, 0 là chủ nhật
+    function loadSettings() {
+        let saved = {};
+        try {
+            saved = JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
+        } catch {
+            // Dữ liệu hỏng hoặc trình duyệt chặn lưu trữ: dùng mặc định
         }
-        return days;
+        inputs.forEach((input) => {
+            if (typeof saved[input.id] === "string") input.value = saved[input.id];
+        });
+        if (!$("goalStart").value) $("goalStart").value = toDateValue(new Date());
     }
 
-    // Đếm số ngày làm việc trong tháng
-    function getWorkingDaysInCurrentMonth() {
-        const now = new Date();
-        const year = now.getFullYear();
-        const month = now.getMonth();
+    function saveSettings() {
+        const data = {};
+        inputs.forEach((input) => (data[input.id] = input.value));
+        try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+        } catch {
+            // Không lưu được thì vẫn chạy bình thường
+        }
+    }
+
+    // ---------- Tính lương ----------
+
+    function readConfig() {
+        const toSeconds = (id) => {
+            const [hours, minutes] = $(id).value.split(":").map(Number);
+            return hours * 3600 + minutes * 60;
+        };
+        // Bỏ qua ca bị để trống hoặc có giờ kết thúc trước giờ bắt đầu
+        const shifts = [
+            [toSeconds("morningStart"), toSeconds("morningEnd")],
+            [toSeconds("afternoonStart"), toSeconds("afternoonEnd")],
+        ].filter(([start, end]) => end > start);
+
+        const days = parseInt($("numberOfDaysInput").value) || 5;
+        return {
+            salary: Math.max(0, parseFloat($("salaryInput").value) || 0),
+            daysPerWeek: Math.min(7, Math.max(1, days)),
+            shifts,
+            dailySeconds: shifts.reduce((sum, [start, end]) => sum + end - start, 0),
+        };
+    }
+
+    // Tuần làm việc đếm từ thứ 2
+    function isWorkingDay(date, config) {
+        return (date.getDay() || 7) <= config.daysPerWeek;
+    }
+
+    // Tiền kiếm được mỗi giây làm việc trong tháng chứa `date`
+    function ratePerSecond(date, config) {
+        const year = date.getFullYear();
+        const month = date.getMonth();
         const daysInMonth = new Date(year, month + 1, 0).getDate();
-
-        const workingDays = getWorkingDays(
-            parseInt(numberOfDaysInput.value || "5")
-        );
-        let count = 0;
-
-        for (let i = 1; i <= daysInMonth; i++) {
-            const day = new Date(year, month, i).getDay();
-            if (workingDays.includes(day)) {
-                count++;
-            }
+        let workingDays = 0;
+        for (let d = 1; d <= daysInMonth; d++) {
+            if (isWorkingDay(new Date(year, month, d), config)) workingDays++;
         }
-
-        return count;
+        const totalSeconds = workingDays * config.dailySeconds;
+        return totalSeconds ? config.salary / totalSeconds : 0;
     }
 
-    // Tính giây đã làm hôm nay
-    function getWorkedSecondsToday() {
-        const now = new Date();
-        const day = now.getDay();
-        const currentSeconds =
+    // Số giây đã làm trong ngày, tính tới thời điểm `now`
+    function workedSecondsToday(now, config) {
+        if (!isWorkingDay(now, config)) return 0;
+        const current =
             now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-
-        const workingDays = getWorkingDays(
-            parseInt(numberOfDaysInput.value || "5")
+        return config.shifts.reduce(
+            (sum, [start, end]) =>
+                sum + Math.max(0, Math.min(current, end) - start),
+            0
         );
-        if (!workingDays.includes(day)) return 0;
-
-        const mStart = timeToSeconds(morningStartInput.value);
-        const mEnd = timeToSeconds(morningEndInput.value);
-        const aStart = timeToSeconds(afternoonStartInput.value);
-        const aEnd = timeToSeconds(afternoonEndInput.value);
-
-        let worked = 0;
-
-        if (currentSeconds >= mStart && currentSeconds < mEnd) {
-            worked += currentSeconds - mStart;
-        } else if (currentSeconds >= mEnd) {
-            worked += mEnd - mStart;
-        }
-
-        if (currentSeconds >= aStart && currentSeconds < aEnd) {
-            worked += currentSeconds - aStart;
-        } else if (currentSeconds >= aEnd) {
-            worked += aEnd - aStart;
-        }
-
-        return worked;
     }
 
-    // Tính tổng giây đã làm từ đầu tháng đến nay
-    function getAccumulatedWorkedSeconds() {
-        const now = new Date();
-        let totalSeconds = 0;
+    // Tiền kiếm được từ đầu ngày `from` tới `now`, mỗi tháng dùng đơn giá riêng
+    function earnedSince(from, now, config) {
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        if (from > today) return 0;
 
-        const mStart = timeToSeconds(morningStartInput.value);
-        const mEnd = timeToSeconds(morningEndInput.value);
-        const aStart = timeToSeconds(afternoonStartInput.value);
-        const aEnd = timeToSeconds(afternoonEndInput.value);
+        let total = 0;
+        let rate = null;
+        const day = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+        while (day < today) {
+            if (rate === null || day.getDate() === 1) rate = ratePerSecond(day, config);
+            if (isWorkingDay(day, config)) total += config.dailySeconds * rate;
+            day.setDate(day.getDate() + 1);
+        }
+        return total + workedSecondsToday(now, config) * ratePerSecond(now, config);
+    }
 
-        const dailySeconds = mEnd - mStart + (aEnd - aStart);
-        const currentDate = now.getDate();
-        const workingDays = getWorkingDays(
-            parseInt(numberOfDaysInput.value || "5")
-        );
+    // ---------- Tỉ giá USD ----------
 
-        for (let d = 1; d < currentDate; d++) {
-            const dow = new Date(now.getFullYear(), now.getMonth(), d).getDay();
-            if (workingDays.includes(dow)) {
-                totalSeconds += dailySeconds;
+    function loadCachedRate() {
+        try {
+            const cached = JSON.parse(localStorage.getItem(RATE_KEY));
+            if (cached?.vnd > 0 && cached.fetchedAt > 0) usdRate = cached;
+        } catch {
+            // Không có tỉ giá cũ thì chờ lấy mới
+        }
+    }
+
+    // Chỉ gọi mạng khi đang ở chế độ USD và tỉ giá đã cũ
+    async function refreshRate() {
+        const now = Date.now();
+        if (usdRate && now - usdRate.fetchedAt < RATE_MAX_AGE) return;
+        if (now - lastRateAttempt < RATE_RETRY) return;
+        lastRateAttempt = now;
+        try {
+            const response = await fetch(RATE_URL);
+            const vnd = (await response.json()).rates?.VND;
+            if (!(vnd > 0)) return;
+            usdRate = { vnd, fetchedAt: now };
+            localStorage.setItem(RATE_KEY, JSON.stringify(usdRate));
+        } catch {
+            // Mất mạng thì dùng tiếp tỉ giá cũ nếu có
+        }
+    }
+
+    // ---------- Hiển thị ----------
+
+    const formatMoney = (value) =>
+        `${Math.floor(value + 1e-6).toLocaleString("vi-VN")} VNĐ`;
+
+    // Trả về { hidden, text }: `hidden` cho biết có phần đầu bị làm mờ hay không
+    // `visibleDigits` là số chữ số cuối được chừa lại khi làm mờ
+    function displayMoney(value, visibleDigits) {
+        switch ($("displayMode").value) {
+            case "blur": {
+                // Thêm dấu chấm trước mỗi nhóm 3 chữ số tính từ cuối
+                const tail = String(Math.floor(value + 1e-6) % 10 ** visibleDigits)
+                    .padStart(visibleDigits, "0")
+                    .replace(/(?=(\d{3})+$)/g, ".");
+                return { hidden: true, text: `${tail} VNĐ` };
             }
+            case "usd":
+                if (!usdRate) return { hidden: false, text: "Chưa có tỉ giá" };
+                return {
+                    hidden: false,
+                    text: `$${(value / usdRate.vnd).toLocaleString("en-US", {
+                        minimumFractionDigits: 4,
+                        maximumFractionDigits: 4,
+                    })}`,
+                };
+            case "percent": {
+                const percent = parseFloat($("displayPercent").value);
+                return {
+                    hidden: false,
+                    text: formatMoney((value * (percent > 0 ? percent : 30)) / 100),
+                };
+            }
+            default:
+                return { hidden: false, text: formatMoney(value) };
+        }
+    }
+
+    function renderMoney(element, prefix, money) {
+        element.textContent = prefix;
+        if (money.hidden) {
+            // Chữ giả, nên bỏ hiệu ứng mờ hay đếm độ dài cũng không ra số thật
+            const blurred = document.createElement("span");
+            blurred.className = "blurred";
+            blurred.textContent = "88";
+            blurred.setAttribute("aria-hidden", "true");
+            element.append(blurred);
+        }
+        element.append(money.text);
+    }
+
+    function updateDisplayOptions() {
+        const mode = $("displayMode").value;
+        $("percentRow").hidden = mode !== "percent";
+        $("usdRow").hidden = mode !== "usd";
+        if (mode !== "usd") return;
+        refreshRate();
+        $("usdStatus").textContent = usdRate
+            ? `1 USD = ${Math.round(usdRate.vnd).toLocaleString("vi-VN")} VNĐ.`
+            : "Chưa lấy được tỉ giá, đang thử lại.";
+    }
+
+    // Đổi số giây làm việc thành "x ngày y tiếng z phút" (1 ngày = 1 ngày công)
+    function formatWorkTime(seconds, dailySeconds) {
+        let minutes = Math.ceil(seconds / 60);
+        const minutesPerDay = Math.round(dailySeconds / 60);
+        const days = Math.floor(minutes / minutesPerDay);
+        minutes %= minutesPerDay;
+        const parts = [];
+        if (days) parts.push(`${days.toLocaleString("vi-VN")} ngày`);
+        if (minutes >= 60) parts.push(`${Math.floor(minutes / 60)} tiếng`);
+        if (minutes % 60) parts.push(`${minutes % 60} phút`);
+        return parts.join(" ") || "0 phút";
+    }
+
+    function updateMilestone(earnedToday, rate) {
+        const reached = MILESTONES.filter((m) => earnedToday >= m.price).length;
+        const next = MILESTONES[reached];
+        const lines = [];
+        if (reached) lines.push(`Hôm nay đã cày đủ ${MILESTONES[reached - 1].name}`);
+        if (next && rate) {
+            const minutes = Math.ceil((next.price - earnedToday) / rate / 60);
+            lines.push(`Còn ${minutes} phút làm nữa là đủ ${next.name}`);
+        }
+        $("milestone").textContent = lines.join("\n");
+    }
+
+    function updateGoal(now, config, rate) {
+        const price = parseFloat($("goalPrice").value) || 0;
+        const visible = price > 0 && rate > 0;
+        $("goal").hidden = !visible;
+        if (!visible) return;
+
+        const name = $("goalName").value.trim() || "Món muốn mua";
+        const startValue = $("goalStart").value || toDateValue(now);
+        const earned = earnedSince(new Date(`${startValue}T00:00:00`), now, config);
+        const done = earned >= price;
+
+        $("goalTitle").textContent = `🎯 ${name}: tốn ${formatWorkTime(
+            price / rate,
+            config.dailySeconds
+        )} làm việc`;
+        $("goalProgress").value = Math.min(100, (earned / price) * 100);
+        $("goalStatus").textContent = done
+            ? "🎉 Đủ tiền rồi, mua thôi!"
+            : `${Math.floor((earned / price) * 100)}% · còn ${formatWorkTime(
+                  (price - earned) / rate,
+                  config.dailySeconds
+              )} làm nữa là đủ`;
+    }
+
+    function update() {
+        render();
+        renderWidget();
+    }
+
+    function render() {
+        const now = new Date();
+        const config = readConfig();
+        const rate = ratePerSecond(now, config);
+        updateDisplayOptions();
+
+        if (!rate) {
+            $("result").textContent = "Bấm ⚙️ để nhập lương";
+            $("today").textContent = "";
+            $("milestone").textContent = "";
+            $("goal").hidden = true;
+            document.title = "Lương theo thời gian thực";
+            return;
         }
 
-        totalSeconds += getWorkedSecondsToday();
-        return totalSeconds;
+        const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+        const month = displayMoney(earnedSince(monthStart, now, config), 6);
+        const today = workedSecondsToday(now, config) * rate;
+
+        renderMoney($("result"), "", month);
+        // Tiền một ngày thường chỉ có 6 chữ số, chừa cả 6 là lộ hết nên chỉ chừa 4
+        renderMoney($("today"), "Hôm nay: ", displayMoney(today, 4));
+        document.title = (month.hidden ? "•••" : "") + month.text;
+        updateMilestone(today, rate);
+        updateGoal(now, config, rate);
     }
 
-    // Cập nhật tiền đang kiếm
-    function updateEarnings() {
-        const salary = parseFloat(salaryInput.value || "0");
-        const workingDays = getWorkingDaysInCurrentMonth();
-        const mStart = timeToSeconds(morningStartInput.value);
-        const mEnd = timeToSeconds(morningEndInput.value);
-        const aStart = timeToSeconds(afternoonStartInput.value);
-        const aEnd = timeToSeconds(afternoonEndInput.value);
+    // ---------- Cửa sổ ghim ----------
 
-        const dailySeconds = mEnd - mStart + (aEnd - aStart);
-        const totalWorkingSeconds = workingDays * dailySeconds;
-
-        if (totalWorkingSeconds === 0) return;
-
-        const earningPerSecond = salary / totalWorkingSeconds;
-        const accumulatedSeconds = getAccumulatedWorkedSeconds();
-        const currentEarning = accumulatedSeconds * earningPerSecond;
-
-        resultDisplay.textContent = `${Math.floor(
-            currentEarning
-        ).toLocaleString()} VNĐ`;
+    function renderWidget() {
+        if (!widget) return;
+        widget.document.body.replaceChildren(
+            document.querySelector("main").cloneNode(true)
+        );
     }
 
-    // Cập nhật mỗi giây
-    setInterval(updateEarnings, 1000);
+    async function toggleWidget() {
+        if (widget) {
+            widget.close();
+            return;
+        }
+        let opened;
+        try {
+            opened = await documentPictureInPicture.requestWindow({
+                width: 320,
+                height: 220,
+            });
+        } catch (error) {
+            console.error("Không mở được cửa sổ ghim:", error);
+            return;
+        }
+        widget = opened;
+        const css = widget.document.createElement("link");
+        css.rel = "stylesheet";
+        css.href = document.querySelector('link[rel="stylesheet"]').href;
+        widget.document.head.append(css);
+        widget.document.body.className = "widget";
+        widget.addEventListener("pagehide", () => {
+            if (widget === opened) widget = null;
+        });
+        // Tab chính bị ẩn thì timer chạy chậm, nên dùng timer của cửa sổ ghim
+        widget.setInterval(update, 1000);
+        renderWidget();
+    }
 
-    // Áp dụng lại ngay khi thay đổi bất kỳ input
-    const inputs = document.querySelectorAll("input");
-    inputs.forEach((input) => {
-        input.addEventListener("input", updateEarnings);
+    // ---------- Khởi động ----------
+
+    function toggleSettings(open) {
+        $("settings").hidden = !open;
+        $("settingsToggle").setAttribute("aria-expanded", String(open));
+    }
+
+    $("settingsToggle").addEventListener("click", () =>
+        toggleSettings($("settings").hidden)
+    );
+    if ("documentPictureInPicture" in window) {
+        $("pinToggle").hidden = false;
+        $("pinToggle").addEventListener("click", toggleWidget);
+    }
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") toggleSettings(false);
     });
+
+    inputs.forEach((input) =>
+        input.addEventListener("input", () => {
+            saveSettings();
+            update();
+        })
+    );
+
+    loadSettings();
+    loadCachedRate();
+    update();
+    setInterval(update, 1000);
 });
